@@ -71,7 +71,7 @@ def init_firebase():
 def get_sku_from_firebase(platform=None) -> list[str]:
     db = init_firebase()
 
-    docs = db.collection("out_of_stock").where("status", "==", 0).stream()
+    docs = db.collection("out_of_stock").where("pending_platforms", "array_contains", platform).stream()
     # every document in the collection has a field called "sku"
     skus = []
     for doc in docs:
@@ -81,32 +81,50 @@ def get_sku_from_firebase(platform=None) -> list[str]:
         if not sku:
             continue
 
-        if platform:
-            done_platforms = data.get("done_platforms", [])
-
-            # include only if platform NOT already done
-            if platform not in done_platforms:
-                skus.append(sku)
-        else:
-            skus.append(sku)
+        skus.append(sku)
 
     return skus
 
 def update_firebase(sku, platform=None):
     db = init_firebase()
-    docs = db.collection("out_of_stock").where("sku", "==", sku).stream()
-    try:
-        for doc in docs:
-            update_data = {
-                "status": 1,
-                "updated_at": firestore.SERVER_TIMESTAMP,
-                "marked_by": "meesho_bot",
-            }
-            if platform:
-                # Store platform-specific out-of-stock status in nested map
-                update_data["done_platforms"] = ArrayUnion([platform])
+    transaction = db.transaction()
 
-            doc.reference.update(update_data)
-            print(f"Updated Firebase document for SKU: {sku} (platform={platform})")
+    @firestore.transactional
+    def process(transaction):
+        docs = list(
+            transaction.get(
+                db.collection("out_of_stock")
+                .where("sku", "==", sku)
+                .where("status", "==", 0)
+                .limit(1)
+            )
+        )
+        if not docs:
+            print(f"No pending document found for SKU: {sku}")
+            return
+        doc_ref = docs[0].reference
+        update_data = {
+            "updated_at": firestore.SERVER_TIMESTAMP,
+            "marked_by": "meesho_bot",
+        }
+
+        if platform:
+            update_data["done_platforms"] = ArrayUnion([platform])
+            update_data["pending_platforms"] = firestore.ArrayRemove([platform])
+            
+            doc_data = docs[0].to_dict() or {}
+
+            pending_platforms = doc_data.get("pending_platforms", [])
+
+            if len(pending_platforms) == 1 and pending_platforms[0] == platform:
+                update_data["status"] = 1
+
+        else:
+            update_data["status"] = 1
+
+        transaction.update(doc_ref, update_data)
+        print(f"Updated Firebase document for SKU: {sku} (platform={platform})")
+    try:
+        process(transaction)
     except Exception as e:
         print(f"Error updating Firebase for SKU {sku}: {e}")

@@ -16,13 +16,14 @@ def main():
         print("No SKUs found in Firebase.")
         return
 
+    driver1 = start_driver()
+    driver1.execute_script("document.body.style.zoom='90%'")
+
     for sku in skus:
         catalog_id = get_catalog_id(sku)
         if not catalog_id or catalog_id == "nan":
             print(f"Catalog ID not found for SKU: {sku}")
             continue
-        driver1 = start_driver()
-        driver1.execute_script("document.body.style.zoom='90%'")
 
         try:
             driver1.get(f"https://supplier.meesho.com/panel/v3/new/services/yoxpf/inventory/search?query={catalog_id}&type=catalog")
@@ -47,6 +48,13 @@ def main():
 
             #<input aria-invalid="false" id="820058636-167" type="tel" class="MuiInputBase-input MuiOutlinedInput-input MuiInputBase-inputSizeSmall MuiInputBase-inputAdornedStart MuiInputBase-inputAdornedEnd css-1y3zh1" value="10"> enter 0 in the quantity box
             quantity_box = driver1.find_element(By.CSS_SELECTOR, "input.MuiInputBase-input.MuiOutlinedInput-input.MuiInputBase-inputSizeSmall.MuiInputBase-inputAdornedStart.MuiInputBase-inputAdornedEnd.css-1y3zh1")
+            current_value = quantity_box.get_attribute("value")
+            if current_value == "0":
+                print(f"⏭️ SKU {sku} already has quantity 0, skipping.")
+                update_firebase(sku, platform="meesho")
+                # driver1.quit()
+                continue
+
             quantity_box.click()
             quantity_box.send_keys("\u0001")  # Ctrl+A to select all
             quantity_box.send_keys("0")
@@ -61,7 +69,7 @@ def main():
         except Exception as e:
             print(f"An error occurred: {e}")
 
-        driver1.quit()        
+    driver1.quit()        
 
 if __name__ == "__main__":
     main()
